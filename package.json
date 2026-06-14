@@ -1,0 +1,25 @@
+{
+  "name": "workmate",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A cross-platform AI assistant focused on coding",
+  "author": "Workmate Team",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "node dev.js",
+    "dev:direct": "pnpm -F @workmate/desktop dev",
+    "build": "pnpm -r build",
+    "lint": "biome check .",
+    "lint:fix": "biome check . --write",
+    "format": "biome format . --write"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^1.8.0",
+    "typescript": "^5.5.0"
+  },
+  "packageManager": "pnpm@9.0.0",
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "name": "@workmate/core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./agent": "./src/agent/index.ts",
+    "./tools": "./src/tools/index.ts",
+    "./mcp": "./src/mcp/index.ts",
+    "./memory": "./src/memory/index.ts",
+    "./skills": "./src/skills/index.ts",
+    "./types": "./src/types/index.ts"
+  },
+  "scripts": {
+    "lint": "biome check src",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^0.30.0",
+    "@modelcontextprotocol/sdk": "^1.29.0",
+    "openai": "^4.90.0",
+    "sql.js": "^1.14.1",
+    "zod": "^3.23.0"
+  },
+  "devDependencies": {
+    "@types/sql.js": "^1.4.11",
+    "typescript": "^5.5.0"
+  }
+}
