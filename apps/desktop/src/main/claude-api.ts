@@ -1,20 +1,27 @@
 /**
  * Main process Claude API service
- * Handles API calls and streaming via IPC
+ * Handles API calls and streaming via IPC with tool support
  */
 import { ipcMain, BrowserWindow } from "electron";
-import { createClaudeClient, type ChatMessage, type StreamEvent, type ApiType } from "@workmate/core/agent";
+import { createClaudeClient, type ChatMessage, type StreamEvent, type ApiType, type ToolCallInfo, type ToolResultInfo } from "@workmate/core/agent";
 import type { ClientConfig } from "@workmate/core/agent";
+import type { ToolDefinition, ToolCallContext, PermissionMode } from "@workmate/core/tools";
+import { registerBuiltinTools, getToolRegistry, getAllTools, executeTool } from "@workmate/core/tools";
 
 // Extended StreamEvent type with error support
 interface ExtendedStreamEvent {
   type: StreamEvent["type"] | "error";
   content?: string;
   error?: string;
+  toolCall?: ToolCallInfo;
+  toolResult?: ToolResultInfo;
 }
 
 // Store active streams for cancellation
 const activeStreams = new Map<string, AbortController>();
+
+// Initialize builtin tools on module load
+registerBuiltinTools();
 
 /**
  * Register IPC handlers for Claude API
@@ -23,7 +30,7 @@ export function registerClaudeAPIHandlers(): void {
   // Send message with streaming (legacy - uses internal history)
   ipcMain.handle(
     "claude:sendMessage",
-    async (event, { providerId, config, content, agentConfig, requestId }: {
+    async (event, { providerId, config, content, agentConfig, requestId, tools, toolCallContext }: {
       providerId: string;
       config: ClientConfig & { api?: ApiType };
       content: string;
@@ -34,15 +41,33 @@ export function registerClaudeAPIHandlers(): void {
         temperature?: number;
       };
       requestId: string;
+      tools?: ToolDefinition[];  // Optional: tools to use for this request
+      toolCallContext?: {
+        cwd?: string;
+        permissionMode?: PermissionMode;
+        timeout?: number;
+      };
     }) => {
       console.log("[ClaudeAPI] sendMessage (legacy) called:", {
         providerId,
         model: agentConfig?.model || config.defaultModel,
         requestId,
+        hasTools: !!tools?.length,
       });
 
       // Create a fresh client for each request (no history persistence)
-      const client = createClaudeClient(config);
+      const clientConfig = {
+        ...config,
+        tools: tools ?? getAllTools(),  // Use provided tools or all registered tools
+        toolCallContext: {
+          cwd: toolCallContext?.cwd ?? process.cwd(),
+          permissionContext: {
+            mode: toolCallContext?.permissionMode ?? "ask",
+          },
+          timeout: toolCallContext?.timeout,
+        },
+      };
+      const client = createClaudeClient(clientConfig);
       const abortController = new AbortController();
       activeStreams.set(requestId, abortController);
 
@@ -89,7 +114,7 @@ export function registerClaudeAPIHandlers(): void {
   // Send message with explicit conversation history
   ipcMain.handle(
     "claude:sendMessageWithHistory",
-    async (event, { providerId, config, content, history, agentConfig, requestId }: {
+    async (event, { providerId, config, content, history, agentConfig, requestId, tools, toolCallContext }: {
       providerId: string;
       config: ClientConfig & { api?: ApiType };
       content: string;
@@ -101,16 +126,34 @@ export function registerClaudeAPIHandlers(): void {
         temperature?: number;
       };
       requestId: string;
+      tools?: ToolDefinition[];  // Optional: tools to use for this request
+      toolCallContext?: {
+        cwd?: string;
+        permissionMode?: PermissionMode;
+        timeout?: number;
+      };
     }) => {
       console.log("[ClaudeAPI] sendMessageWithHistory called:", {
         providerId,
         model: agentConfig?.model || config.defaultModel,
         historyLength: history?.length || 0,
         requestId,
+        hasTools: !!tools?.length,
       });
 
       // Create a fresh client for each request
-      const client = createClaudeClient(config);
+      const clientConfig = {
+        ...config,
+        tools: tools ?? getAllTools(),  // Use provided tools or all registered tools
+        toolCallContext: {
+          cwd: toolCallContext?.cwd ?? process.cwd(),
+          permissionContext: {
+            mode: toolCallContext?.permissionMode ?? "ask",
+          },
+          timeout: toolCallContext?.timeout,
+        },
+      };
+      const client = createClaudeClient(clientConfig);
 
       // Load the conversation history into the client
       if (history && history.length > 0) {
@@ -126,8 +169,21 @@ export function registerClaudeAPIHandlers(): void {
         let fullContent = "";
         const window = BrowserWindow.fromWebContents(event.sender);
 
-        // Stream the response
-        for await (const chunk of client.sendMessage(content, agentConfig)) {
+        // Stream the response with tool support
+        for await (const chunk of client.sendMessage(content, agentConfig, (streamEvent) => {
+          // Forward stream events to renderer
+          if (streamEvent.type === "tool_use") {
+            window?.webContents.send(`claude:stream:${requestId}`, {
+              type: "tool_use",
+              toolCall: streamEvent.toolCall,
+            } as ExtendedStreamEvent);
+          } else if (streamEvent.type === "tool_result") {
+            window?.webContents.send(`claude:stream:${requestId}`, {
+              type: "tool_result",
+              toolResult: streamEvent.toolResult,
+            } as ExtendedStreamEvent);
+          }
+        })) {
           fullContent += chunk;
 
           // Send chunk to renderer
@@ -171,6 +227,50 @@ export function registerClaudeAPIHandlers(): void {
       return true;
     }
     return false;
+  });
+
+  // Execute a tool directly
+  ipcMain.handle(
+    "claude:executeTool",
+    async (_event, { toolName, input, context }: {
+      toolName: string;
+      input: Record<string, unknown>;
+      context: {
+        cwd: string;
+        permissionMode: PermissionMode;
+        timeout?: number;
+      };
+    }) => {
+      console.log("[ClaudeAPI] executeTool called:", { toolName, input });
+
+      const toolContext: ToolCallContext = {
+        cwd: context.cwd ?? process.cwd(),
+        permissionContext: {
+          mode: context.permissionMode ?? "ask",
+        },
+        timeout: context.timeout,
+      };
+
+      try {
+        const result = await executeTool(toolName, input, toolContext);
+        return result;
+      } catch (error) {
+        console.error("[ClaudeAPI] Tool execution error:", error);
+        return {
+          success: false,
+          error: error instanceof Error ? error.message : String(error),
+        };
+      }
+    }
+  );
+
+  // Get available tools
+  ipcMain.handle("claude:getTools", () => {
+    return getAllTools().map(tool => ({
+      name: tool.name,
+      description: tool.description,
+      inputSchema: tool.inputSchema,
+    }));
   });
 }
 

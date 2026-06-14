@@ -25,10 +25,24 @@ export interface ChatMessage {
   content: string;
   timestamp: number;
   isStreaming?: boolean;
+  toolCalls?: ToolCallInfo[];
+  toolResults?: ToolResultInfo[];
+}
+
+export interface ToolCallInfo {
+  id: string;
+  name: string;
+  input: Record<string, unknown>;
+}
+
+export interface ToolResultInfo {
+  toolUseId: string;
+  content: string;
+  isError?: boolean;
 }
 
 export interface StreamEvent {
-  type: "content_block_start" | "content_block_delta" | "content_block_stop" | "message_start" | "message_delta" | "message_stop" | "error";
+  type: "content_block_start" | "content_block_delta" | "content_block_stop" | "message_start" | "message_delta" | "message_stop" | "error" | "tool_use" | "tool_result";
   content?: string;
   message?: ChatMessage;
   usage?: {
@@ -36,6 +50,8 @@ export interface StreamEvent {
     outputTokens: number;
   };
   error?: string;
+  toolCall?: ToolCallInfo;
+  toolResult?: ToolResultInfo;
 }
 
 // Types for Memory API
@@ -83,6 +99,19 @@ export interface AppSettings {
   permissions: "ask" | "allow-read" | "allow-all";
 }
 
+// Tool types
+export interface ToolDefinition {
+  name: string;
+  description: string;
+  inputSchema: unknown;
+}
+
+export interface ToolCallContext {
+  cwd?: string;
+  permissionMode?: "ask" | "allow-read" | "allow-all";
+  timeout?: number;
+}
+
 // Generate unique request ID
 function generateRequestId(): string {
   return `req_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
@@ -120,7 +149,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
       config: ClientConfig,
       content: string,
       agentConfig?: AgentConfig,
-      onStream?: (event: StreamEvent) => void
+      onStream?: (event: StreamEvent) => void,
+      tools?: ToolDefinition[],
+      toolCallContext?: ToolCallContext
     ): Promise<ChatMessage> => {
       const requestId = generateRequestId();
 
@@ -144,6 +175,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
             content,
             agentConfig,
             requestId,
+            tools,
+            toolCallContext,
           });
           return result;
         } finally {
@@ -158,6 +191,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
         content,
         agentConfig,
         requestId,
+        tools,
+        toolCallContext,
       });
     },
 
@@ -170,7 +205,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
       content: string,
       history: ChatMessage[],
       agentConfig?: AgentConfig,
-      onStream?: (event: StreamEvent) => void
+      onStream?: (event: StreamEvent) => void,
+      tools?: ToolDefinition[],
+      toolCallContext?: ToolCallContext
     ): Promise<ChatMessage> => {
       const requestId = generateRequestId();
 
@@ -195,6 +232,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
             history,
             agentConfig,
             requestId,
+            tools,
+            toolCallContext,
           });
           return result;
         } finally {
@@ -210,6 +249,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
         history,
         agentConfig,
         requestId,
+        tools,
+        toolCallContext,
       });
     },
 
@@ -239,6 +280,24 @@ contextBridge.exposeInMainWorld("electronAPI", {
      */
     removeClient: (providerId: string): Promise<boolean> => {
       return ipcRenderer.invoke("claude:removeClient", { providerId });
+    },
+
+    /**
+     * Execute a tool directly
+     */
+    executeTool: (
+      toolName: string,
+      input: Record<string, unknown>,
+      context: ToolCallContext
+    ): Promise<{ success: boolean; result?: unknown; error?: string }> => {
+      return ipcRenderer.invoke("claude:executeTool", { toolName, input, context });
+    },
+
+    /**
+     * Get available tools
+     */
+    getTools: (): Promise<ToolDefinition[]> => {
+      return ipcRenderer.invoke("claude:getTools");
     },
   },
 
