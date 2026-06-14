@@ -230,17 +230,31 @@ export function toolsToApiSchemas(tools: ToolDefinition[]): Array<{
   description: string;
   input_schema: Record<string, unknown>;
 }> {
-  return tools.map((tool) => ({
-    name: tool.name,
-    description: tool.description,
-    input_schema: tool.inputJSONSchema ?? {
-      type: "object",
-      properties: {},
-      ...(tool.inputSchema instanceof z.ZodObject
-        ? zodSchemaToProperties(tool.inputSchema)
-        : {}),
-    },
-  }));
+  return tools.map((tool) => {
+    // Generate schema from Zod schema if JSON schema not provided
+    let inputSchema: Record<string, unknown>;
+
+    if (tool.inputJSONSchema) {
+      inputSchema = tool.inputJSONSchema;
+    } else {
+      // Check if inputSchema is a ZodObject
+      const schema = tool.inputSchema;
+      if (schema && typeof schema === 'object' && '_def' in schema && 'shape' in schema) {
+        inputSchema = {
+          type: "object",
+          ...zodSchemaToProperties(schema as z.ZodObject<z.ZodRawShape>),
+        };
+      } else {
+        inputSchema = { type: "object", properties: {} };
+      }
+    }
+
+    return {
+      name: tool.name,
+      description: tool.description,
+      input_schema: inputSchema,
+    };
+  });
 }
 
 // ============================================================================
