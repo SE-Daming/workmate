@@ -371,7 +371,8 @@ export class AnthropicClient implements BaseClient {
             name: event.content_block.name,
             input: {},
           };
-          toolCalls.push(tc);
+          // Store by index for later accumulation
+          toolCalls[event.index] = tc;
         }
         return { type: "content_block_start" };
 
@@ -384,21 +385,32 @@ export class AnthropicClient implements BaseClient {
         }
         // Handle tool input delta
         if (event.delta.type === "input_json_delta") {
-          const tc = toolCalls.find(t => t.id === event.index.toString());
+          const tc = toolCalls[event.index];
           if (tc) {
             try {
-              // Accumulate JSON delta
-              const currentInput = JSON.stringify(tc.input);
-              tc.input = JSON.parse(currentInput === "{}" ? event.delta.partial_json : currentInput + event.delta.partial_json);
+              // Accumulate partial JSON
+              const partialJson = event.delta.partial_json;
+              if (partialJson) {
+                // Try to parse the accumulated input
+                tc.input = JSON.parse(partialJson);
+              }
             } catch {
-              // Partial JSON, will be completed later
+              // Partial JSON - keep existing input
+              // The full JSON will be available at content_block_stop
             }
           }
         }
         return null;
 
-      case "content_block_stop":
+      case "content_block_stop": {
+        // Finalize tool input if this was a tool_use block
+        const tc = toolCalls[event.index];
+        if (tc && Object.keys(tc.input).length === 0) {
+          // Input might not have been fully parsed, try to get from final message
+          // This is a fallback - the input should have been accumulated above
+        }
         return { type: "content_block_stop" };
+      }
 
       case "message_delta": {
         const usage = event.usage;

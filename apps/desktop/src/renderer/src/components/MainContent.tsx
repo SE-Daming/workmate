@@ -257,6 +257,15 @@ export function MainContent({ onTogglePanel, onOpenSettings }: MainContentProps)
         timestamp: msg.timestamp,
       }));
 
+      // Tool call context for tool execution
+      const toolCallContext = {
+        cwd: "e:\\projects\\workmate",  // Default working directory
+        permissionMode: settings.permissions as "ask" | "allow-read" | "allow-all",
+        timeout: 120000,
+      };
+
+      console.log("[MainContent] Tool context:", toolCallContext);
+
       await window.electronAPI.claude.sendMessageWithHistory(
         provider.id,
         config,
@@ -297,7 +306,18 @@ export function MainContent({ onTogglePanel, onOpenSettings }: MainContentProps)
               )
             );
           }
-        }
+
+          // Log tool use events
+          if (event.type === "tool_use") {
+            console.log("[MainContent] Tool use:", event.toolCall);
+          }
+
+          if (event.type === "tool_result") {
+            console.log("[MainContent] Tool result:", event.toolResult);
+          }
+        },
+        undefined,  // tools - use all registered tools
+        toolCallContext
       );
 
       // Save assistant message to memory after streaming completes
